@@ -1,11 +1,7 @@
 """
 Python API of the offline content application: the only module other code imports, besides ``data.py``.
 
-The read functions are the LMS's read-only access to the manifest (ADR-003, decisions 1 and 6): one query each.
-Generation and pruning work per course, on its published branch and on the manifest; the CMS Celery task and the
-management command are thin wrappers around them. This module decides; every read and write of the manifest is
-in ``manifest.py``. A key with a branch or a version stands for the key without them, the form in which the
-manifest's key columns store and compare keys.
+The read functions make one query each; a key with a branch or a version stands for the key without them.
 """
 import hashlib
 import json
@@ -35,8 +31,6 @@ log = logging.getLogger(__name__)
 class _Leaf(NamedTuple):
     """
     What a pass needs to know about one leaf block of the published branch.
-
-    Only a leaf that generation may render has a publish time and a settings hash.
     """
     usage_key: UsageKey
     supported: bool
@@ -73,19 +67,14 @@ def get_generated_archives(usage_keys: Iterable[UsageKey]) -> dict[UsageKey, Gen
 
 def generate_course(course_key: CourseKey) -> GenerationResult:
     """
-    Bring the manifest of ``course_key`` in line with its published branch.
+    Bring the manifest of ``course_key`` in line with its published branch and return what the pass did.
 
-    Nothing happens while offline content is disabled for the course or the published course is not available
-    on mobile (its ``mobile_available`` field); a course that is not found loses its rows (ADR-003, decision 2).
-    Otherwise a leaf block whose type has ``content_view`` gets a ``pending`` row when it has none, or when its row
-    is ``unsupported`` without a reason and without ``built_on`` (the type gained the view since; a declined row
-    has a ``built_on``); any other row of it keeps its state. A leaf block whose type has no ``content_view`` gets
-    an ``unsupported`` row without a reason, build or archive.
-    Rows of blocks that are no longer published are removed with their archives. The course's version moves once
-    when a ``generated`` row is removed or stops being ``generated``. The pass then counts the render list, the
-    leaves that a later step renders (:func:`_needs_render`); it changes no row for them, so a ``generated`` row
-    that is out of date keeps serving its archive until it is rebuilt (decision 5). Rendering is not part of this
-    step yet.
+    Nothing happens while offline content is disabled for the course or it is not available on mobile, and nothing
+    is written when it was published again since the pass read it; a course not found loses its rows. A leaf whose
+    type has ``content_view`` gets a ``pending`` row when it has none or a bare one (``unsupported``, no reason, no
+    build) and keeps any other; any other leaf gets a bare row. Rows of blocks no longer published go, their
+    archives after the outermost commit; the version moves once when a ``generated`` row goes or turns bare. Leaves
+    to render are counted, not changed: an out-of-date archive is served until rebuilt (ADR-003, decision 5).
     """
     course_key = _canonical(course_key)
 
@@ -155,12 +144,12 @@ def generate_course(course_key: CourseKey) -> GenerationResult:
 
 def prune_course(course_key: CourseKey) -> PruneResult:
     """
-    Remove what must no longer exist for ``course_key``: all of its rows, with their archives, when offline content
-    is disabled for the course (ADR-003, decision 9), it is not found (decision 2) or it is not available on mobile
-    (decision 9), and otherwise the rows of blocks that are no longer published. A course published again since
-    this prune read it loses nothing, and the prune says that it can be run again: no pass is sure to follow the
-    publish, which queues none with offline content disabled and one that removes nothing when the course is not
-    available on mobile.
+    Remove what must no longer exist for ``course_key`` and return what the prune did.
+
+    All of its rows go when offline content is disabled for the course, it is not found or it is not available on
+    mobile, and otherwise the rows of blocks no longer published; their archives go after the outermost commit. A
+    course published again since the prune read it loses nothing, and the result says to run the prune again: no
+    pass is sure to follow that publish (ADR-003, decisions 2 and 9).
     """
     course_key = _canonical(course_key)
     enabled = _is_offline_content_enabled(course_key)

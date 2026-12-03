@@ -49,10 +49,9 @@ class ArchiveRow(NamedTuple):
 
 def move_version(course_id: int) -> None:
     """
-    Give the course ``course_id`` a version it has never had.
+    Give the course ``course_id`` a new random version.
 
-    The version is a random token, not a counter: a counter would start again from its first values once the
-    course's rows were removed and generated again, and an application holding one of them would miss the change.
+    Not a counter, which would repeat its values once the course's rows were removed and generated again.
     """
     OfflineCourse.objects.filter(pk=course_id).update(version=uuid4().hex)
 
@@ -107,13 +106,12 @@ def apply_changes(
     demote: Collection[ArchiveRow], removals: Collection[ArchiveRow],
 ) -> list[str]:
     """
-    Apply a pass's changes to the archive rows of the course ``course_id``, ``BATCH_SIZE`` rows per statement, and
-    return the names of the archives no row points at any more, for the caller to delete once the transaction commits.
+    Apply a pass's changes to the archive rows of the course ``course_id`` and return the names of the archives no
+    row points at any more, for the caller to delete once the transaction commits.
 
-    Each ``(usage_key, supported)`` of ``new`` gets a row, ``pending`` when supported and else bare; the bare rows of
-    the ids in ``promote`` become ``pending``, the rows of ``demote`` become bare and those of ``removals`` are
-    deleted, as read under the course's lock. A row that exists already, or a key too long, fails the pass. An update
-    moves ``modified``; the course's version moves, once, when a ``generated`` row is demoted or removed.
+    Run under the course's lock, with rows read under it. Each ``(usage_key, supported)`` of ``new`` gets a row,
+    ``pending`` or bare, and fails the pass when it has one; the bare rows of ``promote``'s ids become ``pending``,
+    the rows of ``demote`` bare, and ``removals`` go. The version moves once when a ``generated`` row goes.
     """
     OfflineArchive.objects.bulk_create(
         [
