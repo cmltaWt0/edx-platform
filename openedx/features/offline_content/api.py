@@ -48,6 +48,8 @@ _UNSUPPORTED = {
 class _Leaf(NamedTuple):
     """
     What a pass needs to know about one leaf block of the published branch.
+
+    Only a leaf that generation may render has a publish time and a settings hash.
     """
     usage_key: UsageKey
     supported: bool
@@ -177,7 +179,7 @@ def prune_course(course_key: CourseKey) -> PruneResult:
     enabled = _is_offline_content_enabled(course_key)
 
     if enabled:
-        course = _published_course(course_key)
+        course = _published_course(course_key, keys_only=True)
         version = course.version if course else ""
     else:  # no course is read, only its published version
         course, version = None, _published_version(course_key)
@@ -256,11 +258,12 @@ def _pages(
         after = page[-1]
 
 
-def _published_course(course_key: CourseKey) -> _Course | None:
+def _published_course(course_key: CourseKey, keys_only: bool = False) -> _Course | None:
     """
     Return the published course ``course_key`` with its leaf blocks in course order, or None when the course
     has no published branch. A course that is not available on mobile comes without its leaves: no block below
-    the course is loaded.
+    the course is loaded. A leaf whose type has no ``content_view`` is never rendered, so it comes without its
+    publish time and settings hash; with ``keys_only``, for a prune, every leaf does.
 
     The whole read runs in one bulk operation, each leaf's settings hash (:func:`_settings_hash`) included:
     ``published_on`` is computed per block from the published structure, which outside a bulk operation is one
@@ -283,15 +286,20 @@ def _published_course(course_key: CourseKey) -> _Course | None:
             "course_wide_css": course.course_wide_css, "course_wide_js": course.course_wide_js,
         }
 
-        return _Course(True, [
-            _Leaf(
+        leaves = []
+
+        for block, subsection in _iter_leaf_blocks(course):
+            supported = _supports_offline_content(block)
+            rendered = supported and not keys_only
+
+            leaves.append(_Leaf(
                 _canonical(block.usage_key),
-                _supports_offline_content(block),
-                block.published_on,
-                _settings_hash(block, course_wide, subsection)
-            )
-            for block, subsection in _iter_leaf_blocks(course)
-        ], str(course.course_version))
+                supported,
+                block.published_on if rendered else None,
+                _settings_hash(block, course_wide, subsection) if rendered else "",
+            ))
+
+        return _Course(True, leaves, str(course.course_version))
 
 
 def _settings_hash(block: XBlock, course_wide: dict, subsection: XBlock | None) -> str:

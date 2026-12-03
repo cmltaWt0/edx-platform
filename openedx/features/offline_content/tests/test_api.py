@@ -37,8 +37,8 @@ def publish_after_the_first(read_name, publish):
     """
     read = getattr(api, read_name)
 
-    def read_then_publish(course_key):
-        result = read(course_key)
+    def read_then_publish(course_key, **kwargs):
+        result = read(course_key, **kwargs)
         if reads.call_count == 1:
             publish()
         return result
@@ -320,6 +320,16 @@ class GenerateCourseTest(OfflineContentTestCase):
                 assert OfflineArchive.objects.values(*fields).get(pk=row.pk) == fields
         assert get_archive_storage().exists(path)
 
+    @XBlock.register_temp_plugin(OfflineCapableBlock, "offline_capable")
+    def test_only_the_leaves_whose_type_has_content_view_are_hashed(self):
+        capable = BlockFactory.create(parent=self.vertical, category="offline_capable")
+        settings_hash = api._settings_hash  # pylint: disable=protected-access
+
+        with mock.patch.object(api, "_settings_hash", wraps=settings_hash) as hashed:
+            api.generate_course(self.course_key)
+
+        assert [canonical(call.args[0]) for call in hashed.call_args_list] == [canonical(capable)]
+
     def test_a_course_not_available_on_mobile_loads_no_block_below_it(self):
         self.make_unavailable_on_mobile()
         with mock.patch.object(
@@ -506,9 +516,11 @@ class SettingsHashTest(OfflineContentTestCase):
 
     def hashes(self):
         """
-        The settings hash of every leaf of the published course, by usage key.
+        The settings hash of every leaf of the published course, by usage key, as if every leaf's type had
+        ``content_view``.
         """
-        course = api._published_course(self.course_key)  # pylint: disable=protected-access
+        with mock.patch.object(api, "_supports_offline_content", return_value=True):
+            course = api._published_course(self.course_key)  # pylint: disable=protected-access
         return {leaf.usage_key: leaf.settings_hash for leaf in course.leaves}
 
     def update(self, location, **fields):
@@ -607,6 +619,20 @@ class PruneCourseTest(OfflineContentTestCase):
 
         assert result == PruneResult(self.course_key, enabled=True, mobile_available=True, removed=1)
         assert set(self.rows()) == {canonical(self.first), canonical(self.second)}
+
+    @override_waffle_flag(ENABLE_OFFLINE_CONTENT, True)
+    @XBlock.register_temp_plugin(OfflineCapableBlock, "offline_capable")
+    def test_a_prune_reads_no_publish_time_and_computes_no_settings_hash(self):
+        BlockFactory.create(parent=self.vertical, category="offline_capable")
+        published_on = SplitModuleStoreRuntime.get_published_on
+
+        with mock.patch.object(api, "_settings_hash") as hashed, mock.patch.object(
+            SplitModuleStoreRuntime, "get_published_on", autospec=True, side_effect=published_on
+        ) as read_published_on:
+            api.prune_course(self.course_key)
+
+        hashed.assert_not_called()
+        read_published_on.assert_not_called()
 
     @override_waffle_flag(ENABLE_OFFLINE_CONTENT, True)
     def test_course_that_is_not_found_loses_everything(self):
