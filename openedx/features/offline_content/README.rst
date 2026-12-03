@@ -18,7 +18,8 @@ settings it was built from (``built_on``, ``built_with_inherited_settings``). Th
 inheritable field's value as the block sees it, the course's language and custom CSS and JavaScript lists, and
 whether the block's subsection is timed or proctored. The row is what the mobile API reads and what generation
 compares against; the storage is never listed to answer a request. Both are browsable in the Django admin under
-*Offline Content*.
+*Offline Content*, where archives are searched by usage key prefix: a course's rows are found by
+``block-v1:<org>+<course>+<run>``.
 
 The models are private: other code goes through ``api.py``, which returns plain values and the data classes of
 ``data.py``. Its ``get_course_versions`` and ``get_generated_archives`` read the manifest in one query each;

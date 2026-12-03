@@ -50,13 +50,15 @@ class ReadOnlyAdminTest(TestCase):
     def test_search_is_by_key_prefix(self):
         searches = [
             (self.archive, str(self.archive.usage_key)),
-            (self.archive, "course-v1:Org+Course"),
+            (self.archive, "block-v1:Org+Course+Run"),  # a course's rows
             (self.course, str(self.course.course_key)),
         ]
         for row, term in searches:
             url = reverse(f"admin:offline_content_{type(row).__name__.lower()}_changelist")
             assert list(self.client.get(url, {"q": term}).context["cl"].result_list) == [row]
             assert not self.client.get(url, {"q": "Course+Run"}).context["cl"].result_list
+        archives = reverse("admin:offline_content_offlinearchive_changelist")
+        assert not self.client.get(archives, {"q": "course-v1:Org+Course"}).context["cl"].result_list
 
     def test_a_page_of_archives_makes_no_query_per_row(self):
         url = reverse("admin:offline_content_offlinearchive_changelist")
