@@ -15,7 +15,7 @@ that are no longer published.
 ``--start-after`` resumes an interrupted run after the last course it printed.
 
 A course that fails is logged and reported, the others go on, and the command then exits with an error
-naming the failed courses.
+that counts the failed courses and names the first ten.
 """
 import logging
 
@@ -75,7 +75,9 @@ class Command(BaseCommand):
                 RequestCache.clear_all_namespaces()
 
         if failed:
-            raise CommandError(f"Offline content failed for {len(failed)} course(s): {', '.join(failed)}")
+            keys = ", ".join(failed[:10]) + (", ..." if len(failed) > 10 else "")
+
+            raise CommandError(f"Offline content failed for {len(failed)} course(s): {keys}")
 
     @staticmethod
     def _process(course_key: CourseKey, prune: bool) -> str:
