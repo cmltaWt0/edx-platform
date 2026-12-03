@@ -1,8 +1,5 @@
 """
-Every read and write of the offline content manifest (``models.py``), and nothing else: no modulestore, no storage.
-
-Private to the application; ``api.py`` decides and this module carries the decisions out. The key columns store
-and compare keys without branch and version, whatever keys they are given.
+Every read and write of the offline content manifest (``models.py``).
 """
 from collections.abc import Iterable
 from typing import Any
@@ -14,7 +11,7 @@ from opaque_keys.edx.keys import CourseKey, UsageKey
 from .data import GeneratedArchive
 from .models import OfflineArchive, OfflineCourse
 
-# Rows are inserted, locked and deleted, and course keys listed, this many at a time.
+# Batch size for row operations
 BATCH_SIZE = 1000
 
 
@@ -27,6 +24,7 @@ def move_version(course_key: CourseKey) -> str:
     """
     version = uuid4().hex
     OfflineCourse.objects.update_or_create(course_key=course_key, defaults={"version": version})
+
     return version
 
 
@@ -61,6 +59,7 @@ def lock_course(course_key: CourseKey, create: bool) -> int | None:
     courses = OfflineCourse.objects.select_for_update()
     if create:
         return courses.get_or_create(course_key=course_key, defaults={"version": uuid4().hex})[0].pk
+
     return courses.filter(course_key=course_key).values_list("pk", flat=True).first()
 
 
@@ -72,6 +71,7 @@ def archive_rows(course_id: int | None) -> dict[UsageKey, Any]:
     """
     if course_id is None:
         return {}
+
     rows = OfflineArchive.objects.filter(course_id=course_id).values_list(
         "pk", "usage_key", "status", "detail", "path", "built_on", "built_with_inherited_settings", named=True
     )
@@ -110,20 +110,25 @@ def apply_changes(
     """
     pks = [row.pk for row in removals]
     paths, removed = [], 0
+
     for start in range(0, len(pks), BATCH_SIZE):
         chunk = pks[start:start + BATCH_SIZE]
         locked = OfflineArchive.objects.select_for_update().filter(pk__in=chunk).values_list("status", "path")
         paths += [path for status, path in locked if status == OfflineArchive.Status.GENERATED]
         removed += OfflineArchive.objects.filter(pk__in=chunk).delete()[0]
+
     for row, fields in updates:
         updated = OfflineArchive.objects.filter(
             pk=row.pk, status=row.status, detail=row.detail, path=row.path, built_on=row.built_on,
             built_with_inherited_settings=row.built_with_inherited_settings,
         ).update(modified=timezone.now(), **fields)
+
         if updated and row.status == OfflineArchive.Status.GENERATED:
             paths.append(row.path)
+
     if paths:
         move_version(course_key)
+
     return removed, paths
 
 
@@ -133,6 +138,8 @@ def course_keys_after(after: CourseKey | None) -> list[CourseKey]:
     order of the key column.
     """
     courses = OfflineCourse.objects.order_by("course_key")
+
     if after is not None:
         courses = courses.filter(course_key__gt=after)
+
     return list(courses.values_list("course_key", flat=True)[:BATCH_SIZE])

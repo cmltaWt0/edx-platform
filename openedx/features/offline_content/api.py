@@ -33,8 +33,15 @@ log = logging.getLogger(__name__)
 
 # The fields of a row of a block type without ``content_view``: no reason, no build, no archive.
 _UNSUPPORTED = {
-    "status": _OfflineArchive.Status.UNSUPPORTED, "detail": "", "built_on": None, "built_with_inherited_settings": "",
-    "path": "", "content_hash": "", "size": 0, "generated_at": None, "skipped_assets": [],
+    "status": _OfflineArchive.Status.UNSUPPORTED,
+    "detail": "",
+    "built_on": None,
+    "built_with_inherited_settings": "",
+    "path": "",
+    "content_hash": "",
+    "size": 0,
+    "generated_at": None,
+    "skipped_assets": [],
 }
 
 
@@ -60,7 +67,9 @@ class _Course(NamedTuple):
 
 def get_course_versions(course_keys: Iterable[CourseKey]) -> dict[CourseKey, str]:
     """
-    Return the offline content versions of ``course_keys`` by course; a course without a version is left out.
+    Return the offline content versions of ``course_keys`` by course.
+
+    A course without a version is left out.
     """
     return _manifest.course_versions(course_keys)
 
@@ -90,45 +99,65 @@ def generate_course(course_key: CourseKey) -> GenerationResult:
     step yet.
     """
     course_key = _canonical(course_key)
+
     if not _is_offline_content_enabled(course_key):
         log.info("Offline content for %s: disabled; nothing generated.", course_key)
         return GenerationResult(course_key, enabled=False)
+
     course = _published_course(course_key)
+
     if course is not None and not course.mobile_available:
         log.info("Offline content for %s: not available on mobile; nothing generated.", course_key)
+
         return GenerationResult(course_key, enabled=True, mobile_available=False)
+
     with transaction.atomic():
         course_id = _manifest.lock_course(course_key, create=course is not None)
+
         if _published_again(course_key, course.version if course else ""):
             return GenerationResult(course_key, enabled=True, published_again=True)
+
         rows = _manifest.archive_rows(course_id)
+
         if course is None:
             removed = _apply_changes(course_key, removals=rows.values())
             log.info("Offline content for %s: course not found; %d row(s) removed.", course_key, removed)
+
             return GenerationResult(course_key, enabled=True, found=False, removed=removed)
+
         new_rows, updates, to_render = [], [], 0
+
         for leaf in course.leaves:
             state = _UNSUPPORTED
+
             if leaf.supported:
                 state = {"status": _OfflineArchive.Status.PENDING}
+
             row = rows.pop(leaf.usage_key, None)
             to_render += leaf.supported and _needs_render(leaf, row)
+
             if row is None:
                 new_rows.append((leaf.usage_key, state))
                 continue
+
             # A bare row (unsupported, no reason, no build) is what a type without content_view gets: a leaf of
             # such a type turns any other row bare; a leaf whose type has the view keeps its row, unless bare.
             bare = (row.status, row.detail, row.built_on) == (_OfflineArchive.Status.UNSUPPORTED, "", None)
+
             if bare == leaf.supported:
                 updates.append((row, state))
+
         _manifest.insert_archives(course_id, new_rows)
         removed = _apply_changes(course_key, updates, removals=rows.values())
+
     supported = sum(leaf.supported for leaf in course.leaves)
     unsupported = len(course.leaves) - supported
+
     log.info(
         "Offline content for %s: %d supported, %d unsupported, %d removed, %d to render.",
         course_key, supported, unsupported, removed, to_render,
     )
+
     return GenerationResult(
         course_key, enabled=True, mobile_available=True, supported=supported, unsupported=unsupported, removed=removed,
         to_render=to_render,
@@ -146,22 +175,30 @@ def prune_course(course_key: CourseKey) -> PruneResult:
     """
     course_key = _canonical(course_key)
     enabled = _is_offline_content_enabled(course_key)
+
     if enabled:
         course = _published_course(course_key)
         version = course.version if course else ""
     else:  # no course is read, only its published version
         course, version = None, _published_version(course_key)
+
     with transaction.atomic():
         course_id = _manifest.lock_course(course_key, create=False)
+
         if _published_again(course_key, version, "nothing removed, run the prune again"):
             return PruneResult(course_key, enabled=enabled, published_again=True)
+
         rows = _manifest.archive_rows(course_id).values()
+
         if course is not None and course.mobile_available:
             live = {leaf.usage_key for leaf in course.leaves}
             rows = [row for row in rows if row.usage_key not in live]
+
         removed = _apply_changes(course_key, removals=rows)
+
     if not enabled:
         return PruneResult(course_key, enabled=False, removed=removed)
+
     return PruneResult(
         course_key, enabled=True, found=course is not None, mobile_available=course and course.mobile_available,
         removed=removed,
@@ -192,21 +229,30 @@ def _course_index_page(after: CourseKey | None) -> list[CourseKey]:
     the first when None), in the order of the key column. Libraries have no published branch.
     """
     courses = SplitModulestoreCourseIndex.objects.exclude(published_version="").order_by("course_id")
+
     if after is not None:
         courses = courses.filter(course_id__gt=after)
+
     return list(courses.values_list("course_id", flat=True)[:_manifest.BATCH_SIZE])
 
 
-def _pages(read_page: Callable[[CourseKey | None], list[CourseKey]], after: CourseKey | None) -> Iterator[CourseKey]:
+def _pages(
+    read_page: Callable[[CourseKey | None], list[CourseKey]],
+    after: CourseKey | None
+) -> Iterator[CourseKey]:
     """
-    Yield the keys of the pages ``read_page`` returns, each page after the last key of the one before, until a page
-    is not full.
+    Yield the keys of the pages ``read_page`` returns.
+
+    Each page after the last key of the one before, until a page is not full.
     """
     while True:
         page = read_page(after)
+
         yield from page
+
         if len(page) < _manifest.BATCH_SIZE:
             return
+
         after = page[-1]
 
 
@@ -223,18 +269,27 @@ def _published_course(course_key: CourseKey) -> _Course | None:
     store = modulestore()
     with store.bulk_operations(course_key, emit_signals=False), \
             store.branch_setting(ModuleStoreEnum.Branch.published_only, course_key):
+
         course = store.get_course(course_key, depth=None)
+
         if course is None:
             return None
+
         if not course.mobile_available:
             return _Course(False, [], str(course.course_version))
+
         course_wide = {
             "course_language": course.language,
             "course_wide_css": course.course_wide_css, "course_wide_js": course.course_wide_js,
         }
+
         return _Course(True, [
-            _Leaf(_canonical(block.usage_key), _supports_offline_content(block), block.published_on,
-                  _settings_hash(block, course_wide, subsection))
+            _Leaf(
+                _canonical(block.usage_key),
+                _supports_offline_content(block),
+                block.published_on,
+                _settings_hash(block, course_wide, subsection)
+            )
             for block, subsection in _iter_leaf_blocks(course)
         ], str(course.course_version))
 
@@ -250,8 +305,13 @@ def _settings_hash(block: XBlock, course_wide: dict, subsection: XBlock | None) 
     values = {name: field.to_json(field.read_from(block)) for name, field in block.fields.items()
               if name in InheritanceMixin.fields}  # pylint: disable=unsupported-membership-test
     values.update(course_wide)
+
     if subsection is not None:
-        values.update(is_time_limited=subsection.is_time_limited, is_proctored_enabled=subsection.is_proctored_enabled)
+        values.update(
+            is_time_limited=subsection.is_time_limited,
+            is_proctored_enabled=subsection.is_proctored_enabled
+        )
+
     return hashlib.sha256(json.dumps(values, sort_keys=True).encode()).hexdigest()
 
 
@@ -262,11 +322,11 @@ def _needs_render(leaf: _Leaf, row) -> bool:
     it was built (or declined) from an older publish of the block or with other settings than the leaf's; a row
     without ``built_on`` or a leaf without a publish time counts as older (ADR-003, decisions 2 and 5).
     """
-    return (
-        row is None or row.status in (_OfflineArchive.Status.PENDING, _OfflineArchive.Status.FAILED)
-        or row.built_on is None or leaf.published_on is None or row.built_on < leaf.published_on
-        or row.built_with_inherited_settings != leaf.settings_hash
-    )
+    if row is None or row.status in (_OfflineArchive.Status.PENDING, _OfflineArchive.Status.FAILED):
+        return True
+    if row.built_on is None or leaf.published_on is None:
+        return True
+    return row.built_on < leaf.published_on or row.built_with_inherited_settings != leaf.settings_hash
 
 
 def _published_again(course_key: CourseKey, version: str, then: str = "left to the next pass") -> bool:
@@ -279,8 +339,10 @@ def _published_again(course_key: CourseKey, version: str, then: str = "left to t
     """
     if _published_version(course_key) == version:
         return False
+
     transaction.set_rollback(True)
     log.info("Offline content for %s: published again since this pass read it; %s.", course_key, then)
+
     return True
 
 
@@ -290,6 +352,7 @@ def _published_version(course_key: CourseKey) -> str:
     unique key that no cache answers; empty when the course has no published branch.
     """
     index = SplitModulestoreCourseIndex.objects.filter(course_id=course_key)
+
     return index.values_list("published_version", flat=True).first() or ""
 
 
@@ -309,8 +372,10 @@ def _iter_leaf_blocks(course: XBlock) -> Iterator[tuple[XBlock, XBlock | None]]:
     once, at its first place.
     """
     stack, seen = [(course, None)], set()
+
     while stack:
         block, subsection = stack.pop()
+
         if block.has_children:
             subsection = block if block.scope_ids.block_type == "sequential" else subsection
             stack.extend((child, subsection) for child in reversed(block.get_children()))
@@ -332,8 +397,10 @@ def _apply_changes(course_key: CourseKey, updates: Iterable = (), removals: Iter
     row points at any more deleted after the outermost transaction commits, and return how many rows were removed.
     """
     removed, paths = _manifest.apply_changes(course_key, updates, removals)
+
     if paths:
         transaction.on_commit(lambda: _delete_archives(course_key, paths))
+
     return removed
 
 
