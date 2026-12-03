@@ -88,7 +88,8 @@ class Command(BaseCommand):
             return ", ".join(filter(None, [reason, f"removed {result.removed} row(s)"]))
         if reason:
             return f"{reason}, skipped"
-        return f"{result.supported} supported, {result.unsupported} unsupported, {result.removed} removed"
+        counts = f"{result.supported} supported, {result.unsupported} unsupported, {result.removed} removed"
+        return f"{counts}, {result.to_render} to render"
 
     @staticmethod
     def _course_keys(options: dict):

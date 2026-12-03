@@ -37,6 +37,8 @@ class OfflineArchive(TimeStampedModel):
     when the reason is specific to the block; it is empty when the block type has no ``content_view``);
     ``pending`` blocks support offline content and have no archive yet; ``generated`` rows point at an archive
     in storage; ``failed`` rows keep the last generation error in ``detail``. Only ``generated`` rows are served.
+    ``built_on`` and ``built_with_inherited_settings`` say which publish of the block and which settings an archive
+    was built from, or the renderer declined, so that generation can tell when the block must be rendered again.
 
     .. no_pii:
     """
@@ -69,10 +71,19 @@ class OfflineArchive(TimeStampedModel):
     )
     size = models.PositiveBigIntegerField(default=0, help_text="Archive size in bytes.")
     generated_at = models.DateTimeField(null=True, blank=True)
-    published_on = models.DateTimeField(
+    built_on = models.DateTimeField(
         null=True, blank=True,
         help_text=(
-            "Publish time of the block version the row reflects; empty only for block types without content_view."
+            "Publish time of the block version the archive was built from (or the renderer declined); empty while "
+            "the row is pending and for block types without content_view."
+        ),
+    )
+    built_with_inherited_settings = models.CharField(
+        max_length=64, blank=True, default="",
+        help_text=(
+            "Hash of the settings the archive was built (or declined) with: every inheritable field's value as the "
+            "block sees it, the course's language and custom CSS and JavaScript lists (Advanced Settings), and "
+            "whether the block's subsection is timed or proctored."
         ),
     )
     skipped_assets = models.JSONField(

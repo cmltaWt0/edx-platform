@@ -7,6 +7,8 @@ management command are thin wrappers around them. This module decides; every rea
 in ``manifest.py``. A key with a branch or a version stands for the key without them, the form in which the
 manifest's key columns store and compare keys.
 """
+import hashlib
+import json
 import logging
 from collections.abc import Callable, Iterable, Iterator
 from datetime import datetime
@@ -19,6 +21,7 @@ from xblock.core import XBlock
 from common.djangoapps.split_modulestore_django.models import SplitModulestoreCourseIndex
 from xmodule.modulestore import ModuleStoreEnum
 from xmodule.modulestore.django import modulestore
+from xmodule.modulestore.inheritance import InheritanceMixin
 
 from . import manifest as _manifest
 from .data import GeneratedArchive, GenerationResult, PruneResult
@@ -28,9 +31,9 @@ from .toggles import is_offline_content_enabled as _is_offline_content_enabled
 
 log = logging.getLogger(__name__)
 
-# The fields of a row of a block type without ``content_view``: no reason, no publish time, no archive.
+# The fields of a row of a block type without ``content_view``: no reason, no build, no archive.
 _UNSUPPORTED = {
-    "status": _OfflineArchive.Status.UNSUPPORTED, "detail": "", "published_on": None,
+    "status": _OfflineArchive.Status.UNSUPPORTED, "detail": "", "built_on": None, "built_with_inherited_settings": "",
     "path": "", "content_hash": "", "size": 0, "generated_at": None, "skipped_assets": [],
 }
 
@@ -42,6 +45,7 @@ class _Leaf(NamedTuple):
     usage_key: UsageKey
     supported: bool
     published_on: datetime | None
+    settings_hash: str
 
 
 class _Course(NamedTuple):
@@ -75,12 +79,15 @@ def generate_course(course_key: CourseKey) -> GenerationResult:
 
     Nothing happens while offline content is disabled for the course or the published course is not available
     on mobile (its ``mobile_available`` field); a course that is not found loses its rows (ADR-003, decision 2).
-    Otherwise a leaf block whose type has ``content_view`` gets a ``pending`` row with its publish time when it has
-    none, or when its row is ``unsupported`` without a reason (the type gained the view since); any other row of it
-    keeps its state. A leaf block whose type has no ``content_view`` gets an ``unsupported`` row without a reason,
-    publish time or archive. Rows of blocks that are no longer published are removed with their archives. The
-    course's version moves once when a ``generated`` row is removed or stops being ``generated``. Rendering, which
-    takes a row to ``generated``, is not part of this step yet.
+    Otherwise a leaf block whose type has ``content_view`` gets a ``pending`` row when it has none, or when its row
+    is ``unsupported`` without a reason and without ``built_on`` (the type gained the view since; a declined row
+    has a ``built_on``); any other row of it keeps its state. A leaf block whose type has no ``content_view`` gets
+    an ``unsupported`` row without a reason, build or archive.
+    Rows of blocks that are no longer published are removed with their archives. The course's version moves once
+    when a ``generated`` row is removed or stops being ``generated``. The pass then counts the render list, the
+    leaves that a later step renders (:func:`_needs_render`); it changes no row for them, so a ``generated`` row
+    that is out of date keeps serving its archive until it is rebuilt (decision 5). Rendering is not part of this
+    step yet.
     """
     course_key = _canonical(course_key)
     if not _is_offline_content_enabled(course_key):
@@ -99,18 +106,19 @@ def generate_course(course_key: CourseKey) -> GenerationResult:
             removed = _apply_changes(course_key, removals=rows.values())
             log.info("Offline content for %s: course not found; %d row(s) removed.", course_key, removed)
             return GenerationResult(course_key, enabled=True, found=False, removed=removed)
-        new_rows, updates = [], []
+        new_rows, updates, to_render = [], [], 0
         for leaf in course.leaves:
             state = _UNSUPPORTED
             if leaf.supported:
-                state = {"status": _OfflineArchive.Status.PENDING, "published_on": leaf.published_on}
+                state = {"status": _OfflineArchive.Status.PENDING}
             row = rows.pop(leaf.usage_key, None)
+            to_render += leaf.supported and _needs_render(leaf, row)
             if row is None:
                 new_rows.append((leaf.usage_key, state))
                 continue
-            # A bare row (unsupported, no reason, no publish time) is what a type without content_view gets: a leaf
-            # of such a type turns any other row bare; a leaf whose type has the view keeps its row, unless bare.
-            bare = (row.status, row.detail, row.published_on) == (_OfflineArchive.Status.UNSUPPORTED, "", None)
+            # A bare row (unsupported, no reason, no build) is what a type without content_view gets: a leaf of
+            # such a type turns any other row bare; a leaf whose type has the view keeps its row, unless bare.
+            bare = (row.status, row.detail, row.built_on) == (_OfflineArchive.Status.UNSUPPORTED, "", None)
             if bare == leaf.supported:
                 updates.append((row, state))
         _manifest.insert_archives(course_id, new_rows)
@@ -118,10 +126,12 @@ def generate_course(course_key: CourseKey) -> GenerationResult:
     supported = sum(leaf.supported for leaf in course.leaves)
     unsupported = len(course.leaves) - supported
     log.info(
-        "Offline content for %s: %d supported, %d unsupported, %d removed.", course_key, supported, unsupported, removed
+        "Offline content for %s: %d supported, %d unsupported, %d removed, %d to render.",
+        course_key, supported, unsupported, removed, to_render,
     )
     return GenerationResult(
-        course_key, enabled=True, mobile_available=True, supported=supported, unsupported=unsupported, removed=removed
+        course_key, enabled=True, mobile_available=True, supported=supported, unsupported=unsupported, removed=removed,
+        to_render=to_render,
     )
 
 
@@ -204,8 +214,9 @@ def _published_course(course_key: CourseKey) -> _Course | None:
     has no published branch. A course that is not available on mobile comes without its leaves: no block below
     the course is loaded.
 
-    The whole read runs in one bulk operation: ``published_on`` is computed per block from the published
-    structure, which outside a bulk operation is one course lookup per block.
+    The whole read runs in one bulk operation, each leaf's settings hash (:func:`_settings_hash`) included:
+    ``published_on`` is computed per block from the published structure, which outside a bulk operation is one
+    course lookup per block. The course's values in the hash are read once, and each leaf's subsection comes with it.
     """
     store = modulestore()
     with store.bulk_operations(course_key, emit_signals=False), \
@@ -215,10 +226,45 @@ def _published_course(course_key: CourseKey) -> _Course | None:
             return None
         if not course.mobile_available:
             return _Course(False, [], str(course.course_version))
+        course_wide = {
+            "course_language": course.language,
+            "course_wide_css": course.course_wide_css, "course_wide_js": course.course_wide_js,
+        }
         return _Course(True, [
-            _Leaf(_canonical(block.usage_key), _supports_offline_content(block), block.published_on)
-            for block in _iter_leaf_blocks(course)
+            _Leaf(_canonical(block.usage_key), _supports_offline_content(block), block.published_on,
+                  _settings_hash(block, course_wide, subsection))
+            for block, subsection in _iter_leaf_blocks(course)
         ], str(course.course_version))
+
+
+def _settings_hash(block: XBlock, course_wide: dict, subsection: XBlock | None) -> str:
+    """
+    Return the hash of the settings an archive of ``block`` is built with: every inheritable field's value as the
+    block sees it; ``course_wide``, the course's language, in which archives are rendered, and its custom CSS and
+    JavaScript lists (Advanced Settings), which the packager adds to the archive page; and whether ``subsection``,
+    the block's subsection, is timed or proctored, which makes the block unsupported (absent when it has none). It
+    covers more than the inherited settings that its column, ``built_with_inherited_settings``, is named for.
+    """
+    values = {name: field.to_json(field.read_from(block)) for name, field in block.fields.items()
+              if name in InheritanceMixin.fields}  # pylint: disable=unsupported-membership-test
+    values.update(course_wide)
+    if subsection is not None:
+        values.update(is_time_limited=subsection.is_time_limited, is_proctored_enabled=subsection.is_proctored_enabled)
+    return hashlib.sha256(json.dumps(values, sort_keys=True).encode()).hexdigest()
+
+
+def _needs_render(leaf: _Leaf, row) -> bool:
+    """
+    Return whether a later step renders ``leaf``, a leaf whose type has ``content_view``, given its row as the pass
+    read it (None when it has none): when the row is new, ``pending`` (as a bare row becomes) or ``failed``, or when
+    it was built (or declined) from an older publish of the block or with other settings than the leaf's; a row
+    without ``built_on`` or a leaf without a publish time counts as older (ADR-003, decisions 2 and 5).
+    """
+    return (
+        row is None or row.status in (_OfflineArchive.Status.PENDING, _OfflineArchive.Status.FAILED)
+        or row.built_on is None or leaf.published_on is None or row.built_on < leaf.published_on
+        or row.built_with_inherited_settings != leaf.settings_hash
+    )
 
 
 def _published_again(course_key: CourseKey, version: str) -> bool:
@@ -253,17 +299,19 @@ def _supports_offline_content(block: XBlock) -> bool:
     return callable(getattr(block, "content_view", None))
 
 
-def _iter_leaf_blocks(course: XBlock) -> Iterator[XBlock]:
+def _iter_leaf_blocks(course: XBlock) -> Iterator[tuple[XBlock, XBlock | None]]:
     """
-    Yield the blocks of the course tree that have no children, in course order.
+    Yield the blocks of the course tree that have no children, in course order, each with its subsection (its
+    nearest ``sequential`` ancestor), or None when it has none.
     """
-    stack = [course]
+    stack = [(course, None)]
     while stack:
-        block = stack.pop()
+        block, subsection = stack.pop()
         if block.has_children:
-            stack.extend(reversed(block.get_children()))
+            subsection = block if block.scope_ids.block_type == "sequential" else subsection
+            stack.extend((child, subsection) for child in reversed(block.get_children()))
         else:
-            yield block
+            yield block, subsection
 
 
 def _canonical(key: CourseKey | UsageKey) -> CourseKey | UsageKey:

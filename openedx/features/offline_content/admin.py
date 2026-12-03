@@ -30,7 +30,7 @@ class OfflineArchiveAdmin(ReadOnlyAdmin):
     """
     The manifest rows, one per block, each read with its course.
     """
-    list_display = ("usage_key", "course", "block_type", "status", "size", "generated_at", "published_on")
+    list_display = ("usage_key", "course", "block_type", "status", "size", "generated_at", "built_on")
     list_select_related = ("course",)
     list_filter = ("status",)
     search_fields = ("^course__course_key", "^usage_key")
