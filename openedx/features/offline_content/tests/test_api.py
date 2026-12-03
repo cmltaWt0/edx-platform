@@ -343,6 +343,20 @@ class GenerateCourseTest(OfflineContentTestCase):
 
         assert not OfflineCourse.objects.exists()
 
+    def test_a_leaf_in_two_units_is_recorded_once(self):
+        sequential = self.store.get_item(self.store.get_parent_location(self.vertical.location))
+        unit = BlockFactory.create(parent=sequential, category="vertical")
+        with self.store.branch_setting(ModuleStoreEnum.Branch.draft_preferred, self.course_key):
+            unit = self.store.get_item(unit.location)
+            unit.children.append(self.first.location)
+            self.store.update_item(unit, self.user.id)
+        self.store.publish(unit.location, self.user.id)
+
+        result = api.generate_course(self.course_key)
+
+        assert (result.supported, result.unsupported) == (0, 3)
+        assert set(self.rows()) == {canonical(leaf) for leaf in self.leaves}
+
     def test_unpublished_block_is_ignored(self):
         BlockFactory.create(parent=self.vertical, category=INCAPABLE_BLOCK_TYPE, publish_item=False)
 

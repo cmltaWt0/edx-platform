@@ -302,15 +302,17 @@ def _supports_offline_content(block: XBlock) -> bool:
 def _iter_leaf_blocks(course: XBlock) -> Iterator[tuple[XBlock, XBlock | None]]:
     """
     Yield the blocks of the course tree that have no children, in course order, each with its subsection (its
-    nearest ``sequential`` ancestor), or None when it has none.
+    nearest ``sequential`` ancestor), or None when it has none. A block that is the child of two units is yielded
+    once, at its first place.
     """
-    stack = [(course, None)]
+    stack, seen = [(course, None)], set()
     while stack:
         block, subsection = stack.pop()
         if block.has_children:
             subsection = block if block.scope_ids.block_type == "sequential" else subsection
             stack.extend((child, subsection) for child in reversed(block.get_children()))
-        else:
+        elif block.usage_key not in seen:
+            seen.add(block.usage_key)
             yield block, subsection
 
 
