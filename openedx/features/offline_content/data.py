@@ -29,7 +29,7 @@ class GenerationResult:
     (``enabled``), the course was ``published_again`` since the pass read it (the next pass does the work) or it is
     not available on mobile (``mobile_available``, None when the pass did not read the course). A course that is not
     ``found`` loses its rows. ``supported`` and ``unsupported`` count the published leaf blocks whose type has or
-    lacks ``offline_view``, and ``removed`` the rows removed.
+    lacks ``content_view``, and ``removed`` the rows removed.
     """
     course_key: CourseKey
     enabled: bool

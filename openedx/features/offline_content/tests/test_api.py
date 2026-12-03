@@ -48,10 +48,10 @@ def publish_after_the_first(read_name, publish):
 
 class OfflineCapableBlock(XBlock):
     """
-    A block type that implements ``offline_view``; it stands in for the blocks that opt in.
+    A block type that implements ``content_view``; it stands in for the blocks that opt in.
     """
 
-    def offline_view(self, context=None):  # pylint: disable=unused-argument
+    def content_view(self, context=None):  # pylint: disable=unused-argument
         """
         The offline rendering of the block.
         """
@@ -124,7 +124,7 @@ class GenerateCourseTest(OfflineContentTestCase):
             assert row.block_type == INCAPABLE_BLOCK_TYPE
 
     @XBlock.register_temp_plugin(OfflineCapableBlock, "offline_capable")
-    def test_block_with_offline_view_is_pending(self):
+    def test_block_with_content_view_is_pending(self):
         capable = BlockFactory.create(parent=self.vertical, category="offline_capable")
 
         result = api.generate_course(self.course_key)
@@ -270,7 +270,7 @@ class GenerateCourseTest(OfflineContentTestCase):
         assert self.version() == version
 
     @XBlock.register_temp_plugin(OfflineCapableBlock, "offline_capable")
-    def test_a_bare_row_turns_pending_when_its_type_gains_offline_view(self):
+    def test_a_bare_row_turns_pending_when_its_type_gains_content_view(self):
         capable = BlockFactory.create(parent=self.vertical, category="offline_capable")
         api.generate_course(self.course_key)
         before = self.rows()[canonical(capable)]

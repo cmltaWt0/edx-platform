@@ -28,7 +28,7 @@ from .toggles import is_offline_content_enabled as _is_offline_content_enabled
 
 log = logging.getLogger(__name__)
 
-# The fields of a row of a block type without ``offline_view``: no reason, no publish time, no archive.
+# The fields of a row of a block type without ``content_view``: no reason, no publish time, no archive.
 _UNSUPPORTED = {
     "status": _OfflineArchive.Status.UNSUPPORTED, "detail": "", "published_on": None,
     "path": "", "content_hash": "", "size": 0, "generated_at": None, "skipped_assets": [],
@@ -75,9 +75,9 @@ def generate_course(course_key: CourseKey) -> GenerationResult:
 
     Nothing happens while offline content is disabled for the course or the published course is not available
     on mobile (its ``mobile_available`` field); a course that is not found loses its rows (ADR-003, decision 2).
-    Otherwise a leaf block whose type has ``offline_view`` gets a ``pending`` row with its publish time when it has
+    Otherwise a leaf block whose type has ``content_view`` gets a ``pending`` row with its publish time when it has
     none, or when its row is ``unsupported`` without a reason (the type gained the view since); any other row of it
-    keeps its state. A leaf block whose type has no ``offline_view`` gets an ``unsupported`` row without a reason,
+    keeps its state. A leaf block whose type has no ``content_view`` gets an ``unsupported`` row without a reason,
     publish time or archive. Rows of blocks that are no longer published are removed with their archives. The
     course's version moves once when a ``generated`` row is removed or stops being ``generated``. Rendering, which
     takes a row to ``generated``, is not part of this step yet.
@@ -108,7 +108,7 @@ def generate_course(course_key: CourseKey) -> GenerationResult:
             if row is None:
                 new_rows.append((leaf.usage_key, state))
                 continue
-            # A bare row (unsupported, no reason, no publish time) is what a type without offline_view gets: a leaf
+            # A bare row (unsupported, no reason, no publish time) is what a type without content_view gets: a leaf
             # of such a type turns any other row bare; a leaf whose type has the view keeps its row, unless bare.
             bare = (row.status, row.detail, row.published_on) == (_OfflineArchive.Status.UNSUPPORTED, "", None)
             if bare == leaf.supported:
@@ -247,10 +247,10 @@ def _published_version(course_key: CourseKey) -> str:
 def _supports_offline_content(block: XBlock) -> bool:
     """
     Return whether ``block`` can have an offline archive, which is the case when its class implements the
-    ``offline_view`` view. Blocks opt in by implementing the view; there is no ``student_view`` fallback
+    ``content_view`` view. Blocks opt in by implementing the view; there is no ``student_view`` fallback
     (ADR-003, decision 3).
     """
-    return callable(getattr(block, "offline_view", None))
+    return callable(getattr(block, "content_view", None))
 
 
 def _iter_leaf_blocks(course: XBlock) -> Iterator[XBlock]:
