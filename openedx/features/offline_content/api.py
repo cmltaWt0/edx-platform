@@ -104,6 +104,11 @@ def generate_course(course_key: CourseKey) -> GenerationResult:
         course_id = _manifest.lock_course(course_key, create=course is not None)
 
         if _published_again(course_key, course.version if course else ""):
+            transaction.set_rollback(True)  # writes nothing, not even the course row of a first pass
+            log.info(
+                "Offline content for %s: published again since this pass read it; left to the next pass.", course_key
+            )
+
             return GenerationResult(course_key, enabled=True, published_again=True)
 
         rows = _manifest.archive_rows(course_id)
@@ -169,7 +174,13 @@ def prune_course(course_key: CourseKey) -> PruneResult:
     with transaction.atomic():
         course_id = _manifest.lock_course(course_key, create=False)
 
-        if _published_again(course_key, version, "nothing removed, run the prune again"):
+        if _published_again(course_key, version):
+            transaction.set_rollback(True)
+            log.info(
+                "Offline content for %s: published again since this pass read it; nothing removed, run the prune "
+                "again.", course_key,
+            )
+
             return PruneResult(course_key, enabled=enabled, published_again=True)
 
         rows = _manifest.archive_rows(course_id).values()
@@ -319,21 +330,15 @@ def _needs_render(leaf: _Leaf, row: _manifest.ArchiveRow | None) -> bool:
     return row.built_on < leaf.published_on or row.built_with_inherited_settings != leaf.settings_hash
 
 
-def _published_again(course_key: CourseKey, version: str, then: str = "left to the next pass") -> bool:
+def _published_again(course_key: CourseKey, version: str) -> bool:
     """
     Return whether the published branch of ``course_key`` moved since the pass read it at ``version`` (empty when
-    the course had no published branch); when it did, log it with ``then``, what becomes of the work (generation
-    leaves it to the next pass, a prune asks to be run again), and roll the pass's transaction back, so the pass
-    writes nothing. Called under the course's lock when the course has a row, so a publish that this check does
-    not see is followed by any pass it queues, which waits for this one.
+    the course had no published branch).
+
+    Asked under the course's lock when the course has a row, so a publish that this check does not see is followed
+    by any pass it queues, which waits for this one.
     """
-    if _published_version(course_key) == version:
-        return False
-
-    transaction.set_rollback(True)
-    log.info("Offline content for %s: published again since this pass read it; %s.", course_key, then)
-
-    return True
+    return _published_version(course_key) != version
 
 
 def _published_version(course_key: CourseKey) -> str:
