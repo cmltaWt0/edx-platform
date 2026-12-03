@@ -49,7 +49,8 @@ class PruneResult:
     What one prune of a course did: ``removed`` rows went, with their archives. All of the course's rows go when
     offline content is disabled for it (``enabled``), it is not ``found`` or it is not available on mobile
     (``mobile_available``, None when the prune did not read the course), and otherwise those of blocks that are no
-    longer published. Nothing goes when the course was ``published_again`` since the prune read it.
+    longer published. Nothing goes when the course was ``published_again`` since the prune read it, and the prune
+    is run again: no pass is sure to follow that publish.
     """
     course_key: CourseKey
     enabled: bool

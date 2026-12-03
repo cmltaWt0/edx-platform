@@ -638,19 +638,25 @@ class PruneCourseTest(OfflineContentTestCase):
             BlockFactory.create(parent=self.vertical, category=INCAPABLE_BLOCK_TYPE)
             api.generate_course(self.course_key)
 
-        with publish_after_the_first("_published_course", publish_and_generate):
+        with publish_after_the_first("_published_course", publish_and_generate), \
+                self.assertLogs(api.log, "INFO") as logs:
             result = api.prune_course(self.course_key)
 
         assert result == PruneResult(self.course_key, enabled=True, published_again=True)
+        assert logs.records[-1].getMessage().endswith("since this pass read it; nothing removed, run the prune again.")
         assert len(self.rows()) == 4
 
     def test_a_disabled_course_published_since_this_prune_read_its_version_loses_nothing(self):
         publish = partial(BlockFactory.create, parent=self.vertical, category=INCAPABLE_BLOCK_TYPE)
 
-        with publish_after_the_first("_published_version", publish):
+        with publish_after_the_first("_published_version", publish), self.assertLogs(api.log, "INFO") as logs:
             result = api.prune_course(self.course_key)
 
         assert result == PruneResult(self.course_key, enabled=False, published_again=True)
+        assert logs.records[-1].getMessage() == (
+            f"Offline content for {self.course_key}: published again since this pass read it; nothing removed, "
+            "run the prune again."
+        )
         assert len(self.rows()) == 3
 
     def test_every_pass_locks_the_course_row_before_archive_rows(self):

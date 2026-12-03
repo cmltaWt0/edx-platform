@@ -15,7 +15,7 @@ from xmodule.modulestore.mixed import MixedModuleStore
 from xmodule.modulestore.tests.factories import CourseFactory
 
 from .. import api, manifest
-from ..data import GenerationResult
+from ..data import GenerationResult, PruneResult
 from ..models import OfflineArchive, OfflineCourse
 from ..toggles import ENABLE_OFFLINE_CONTENT
 from .utils import OfflineContentTestCase
@@ -155,6 +155,16 @@ class GenerateOfflineContentCommandTest(OfflineContentTestCase):
             output = self.run_command("--course", str(self.course_key))
 
         assert f"{self.course_key}: published again since this pass read it; left to the next pass" in output
+
+    def test_a_prune_says_to_run_it_again_when_the_course_was_published_meanwhile(self):
+        output = "published again since this prune read it; nothing removed, run the prune again"
+        for enabled in (True, False):
+            with self.subTest(enabled=enabled):
+                result = PruneResult(self.course_key, enabled=enabled, published_again=True)
+                with mock.patch.object(api, "prune_course", return_value=result):
+                    printed = self.run_command("--course", str(self.course_key), "--prune")
+
+                assert f"{self.course_key}: {output}" in printed
 
     @override_settings(SERVICE_VARIANT="lms")
     def test_refuses_to_run_outside_the_cms(self):

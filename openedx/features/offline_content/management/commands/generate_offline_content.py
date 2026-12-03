@@ -75,6 +75,8 @@ class Command(BaseCommand):
         Generate or prune ``course_key``; return what to print for it.
         """
         result = api.prune_course(course_key) if prune else api.generate_course(course_key)
+        if result.published_again and prune:
+            return "published again since this prune read it; nothing removed, run the prune again"
         if result.published_again:
             return "published again since this pass read it; left to the next pass"
         reason = ""

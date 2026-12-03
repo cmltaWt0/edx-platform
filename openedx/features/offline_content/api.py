@@ -140,7 +140,9 @@ def prune_course(course_key: CourseKey) -> PruneResult:
     Remove what must no longer exist for ``course_key``: all of its rows, with their archives, when offline content
     is disabled for the course (ADR-003, decision 9), it is not found (decision 2) or it is not available on mobile
     (decision 9), and otherwise the rows of blocks that are no longer published. A course published again since
-    this prune read it is left to the next one.
+    this prune read it loses nothing, and the prune says that it can be run again: no pass is sure to follow the
+    publish, which queues none with offline content disabled and one that removes nothing when the course is not
+    available on mobile.
     """
     course_key = _canonical(course_key)
     enabled = _is_offline_content_enabled(course_key)
@@ -151,7 +153,7 @@ def prune_course(course_key: CourseKey) -> PruneResult:
         course, version = None, _published_version(course_key)
     with transaction.atomic():
         course_id = _manifest.lock_course(course_key, create=False)
-        if _published_again(course_key, version):
+        if _published_again(course_key, version, "nothing removed, run the prune again"):
             return PruneResult(course_key, enabled=enabled, published_again=True)
         rows = _manifest.archive_rows(course_id).values()
         if course is not None and course.mobile_available:
@@ -267,17 +269,18 @@ def _needs_render(leaf: _Leaf, row) -> bool:
     )
 
 
-def _published_again(course_key: CourseKey, version: str) -> bool:
+def _published_again(course_key: CourseKey, version: str, then: str = "left to the next pass") -> bool:
     """
     Return whether the published branch of ``course_key`` moved since the pass read it at ``version`` (empty when
-    the course had no published branch); when it did, log it and roll the pass's transaction back, so the pass
-    writes nothing and leaves the course to the next one. Called under the course's lock when the course has a row,
-    so a publish that this check does not see is followed by a pass that waits for this one.
+    the course had no published branch); when it did, log it with ``then``, what becomes of the work (generation
+    leaves it to the next pass, a prune asks to be run again), and roll the pass's transaction back, so the pass
+    writes nothing. Called under the course's lock when the course has a row, so a publish that this check does
+    not see is followed by any pass it queues, which waits for this one.
     """
     if _published_version(course_key) == version:
         return False
     transaction.set_rollback(True)
-    log.info("Offline content for %s: published again since this pass read it; left to the next pass.", course_key)
+    log.info("Offline content for %s: published again since this pass read it; %s.", course_key, then)
     return True
 
 
