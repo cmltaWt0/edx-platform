@@ -10,7 +10,7 @@ manifest's key columns store and compare keys.
 import hashlib
 import json
 import logging
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Collection, Iterable, Iterator
 from datetime import datetime
 from typing import NamedTuple
 
@@ -30,19 +30,6 @@ from .storage import delete_archive as _delete_archive
 from .toggles import is_offline_content_enabled as _is_offline_content_enabled
 
 log = logging.getLogger(__name__)
-
-# The fields of a row of a block type without ``content_view``: no reason, no build, no archive.
-_UNSUPPORTED = {
-    "status": _OfflineArchive.Status.UNSUPPORTED,
-    "detail": "",
-    "built_on": None,
-    "built_with_inherited_settings": "",
-    "path": "",
-    "content_hash": "",
-    "size": 0,
-    "generated_at": None,
-    "skipped_assets": [],
-}
 
 
 class _Leaf(NamedTuple):
@@ -122,35 +109,30 @@ def generate_course(course_key: CourseKey) -> GenerationResult:
         rows = _manifest.archive_rows(course_id)
 
         if course is None:
-            removed = _apply_changes(course_key, removals=rows.values())
+            removed = _apply_changes(course_key, course_id, rows.values())
             log.info("Offline content for %s: course not found; %d row(s) removed.", course_key, removed)
 
             return GenerationResult(course_key, enabled=True, found=False, removed=removed)
 
-        new_rows, updates, to_render = [], [], 0
+        new_rows, promote, demote, to_render = [], [], [], 0
 
         for leaf in course.leaves:
-            state = _UNSUPPORTED
-
-            if leaf.supported:
-                state = {"status": _OfflineArchive.Status.PENDING}
-
             row = rows.pop(leaf.usage_key, None)
             to_render += leaf.supported and _needs_render(leaf, row)
 
             if row is None:
-                new_rows.append((leaf.usage_key, state))
+                new_rows.append((leaf.usage_key, leaf.supported))
                 continue
 
-            # A bare row (unsupported, no reason, no build) is what a type without content_view gets: a leaf of
-            # such a type turns any other row bare; a leaf whose type has the view keeps its row, unless bare.
+            # A bare row (unsupported, no reason, no build) is what a type without content_view gets.
             bare = (row.status, row.detail, row.built_on) == (_OfflineArchive.Status.UNSUPPORTED, "", None)
 
-            if bare == leaf.supported:
-                updates.append((row, state))
+            if leaf.supported and bare:  # the type gained content_view
+                promote.append(row.pk)
+            elif not leaf.supported and not bare:  # the type lost it
+                demote.append(row)
 
-        _manifest.insert_archives(course_id, new_rows)
-        removed = _apply_changes(course_key, updates, removals=rows.values())
+        removed = _apply_changes(course_key, course_id, rows.values(), new_rows, promote, demote)
 
     supported = sum(leaf.supported for leaf in course.leaves)
     unsupported = len(course.leaves) - supported
@@ -196,7 +178,7 @@ def prune_course(course_key: CourseKey) -> PruneResult:
             live = {leaf.usage_key for leaf in course.leaves}
             rows = [row for row in rows if row.usage_key not in live]
 
-        removed = _apply_changes(course_key, removals=rows)
+        removed = _apply_changes(course_key, course_id, rows)
 
     if not enabled:
         return PruneResult(course_key, enabled=False, removed=removed)
@@ -323,7 +305,7 @@ def _settings_hash(block: XBlock, course_wide: dict, subsection: XBlock | None) 
     return hashlib.sha256(json.dumps(values, sort_keys=True).encode()).hexdigest()
 
 
-def _needs_render(leaf: _Leaf, row) -> bool:
+def _needs_render(leaf: _Leaf, row: _manifest.ArchiveRow | None) -> bool:
     """
     Return whether a later step renders ``leaf``, a leaf whose type has ``content_view``, given its row as the pass
     read it (None when it has none): when the row is new, ``pending`` (as a bare row becomes) or ``failed``, or when
@@ -399,17 +381,21 @@ def _canonical(key: CourseKey | UsageKey) -> CourseKey | UsageKey:
     return key.for_branch(None).version_agnostic()
 
 
-def _apply_changes(course_key: CourseKey, updates: Iterable = (), removals: Iterable = ()) -> int:
+def _apply_changes(
+    course_key: CourseKey, course_id: int | None, removals: Collection[_manifest.ArchiveRow],
+    new: Iterable[tuple[UsageKey, bool]] = (), promote: Iterable[int] = (),
+    demote: Collection[_manifest.ArchiveRow] = (),
+) -> int:
     """
-    Apply ``updates`` and ``removals`` to the manifest (:func:`manifest.apply_changes`), have the archives that no
-    row points at any more deleted after the outermost transaction commits, and return how many rows were removed.
+    Apply a pass's changes to the manifest (:func:`manifest.apply_changes`), have the archives that no row points at
+    any more deleted after the outermost transaction commits, and return how many rows were removed.
     """
-    removed, paths = _manifest.apply_changes(course_key, updates, removals)
+    paths = _manifest.apply_changes(course_id, new, promote, demote, removals)
 
     if paths:
         transaction.on_commit(lambda: _delete_archives(course_key, paths))
 
-    return removed
+    return len(removals)
 
 
 def _delete_archives(course_key: CourseKey, paths: list[str]) -> None:
