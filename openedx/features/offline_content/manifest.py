@@ -17,7 +17,7 @@ from opaque_keys.edx.keys import CourseKey, UsageKey
 from .data import GeneratedArchive
 from .models import OfflineArchive, OfflineCourse
 
-# Batch size for row operations
+# Rows per statement of the row operations, and course keys per page when courses are listed
 BATCH_SIZE = 1000
 
 # The fields of a bare row, the row of a block whose type has no ``content_view``: no reason, no build, no archive.
@@ -109,9 +109,10 @@ def apply_changes(
     Apply a pass's changes to the archive rows of the course ``course_id`` and return the names of the archives no
     row points at any more, for the caller to delete once the transaction commits.
 
-    Run under the course's lock, with rows read under it. Each ``(usage_key, supported)`` of ``new`` gets a row,
-    ``pending`` or bare, and fails the pass when it has one; the bare rows of ``promote``'s ids become ``pending``,
-    the rows of ``demote`` bare, and ``removals`` go. The version moves once when a ``generated`` row goes.
+    It must run under the course's lock (:func:`lock_course`), with the rows read under it. Each
+    ``(usage_key, supported)`` of ``new`` gets a row, ``pending`` or bare, and a key that already has one fails the
+    pass; the bare rows of ``promote``'s ids become ``pending``, the rows of ``demote`` bare, and ``removals`` go.
+    The version moves once when a ``generated`` row goes.
     """
     OfflineArchive.objects.bulk_create(
         [
