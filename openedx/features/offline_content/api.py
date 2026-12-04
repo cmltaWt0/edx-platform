@@ -132,12 +132,9 @@ def generate_course(course_key: CourseKey) -> PassResult:
                 new.append((leaf.usage_key, leaf.supported))
                 continue
 
-            # A bare row (unsupported, no reason, no build) is what a type without content_view gets.
-            bare = (row.status, row.detail, row.built_on) == (_OfflineArchive.Status.UNSUPPORTED, "", None)
-
-            if leaf.supported and bare:  # the type gained content_view
+            if leaf.supported and row.bare:  # the type gained content_view
                 promote.append(row.pk)
-            elif not leaf.supported and not bare:  # the type lost it
+            elif not leaf.supported and not row.bare:  # the type lost it
                 demote.append(row)
 
         removed = _apply_changes(course_key, course_id, removals=rows.values(), new=new, promote=promote, demote=demote)

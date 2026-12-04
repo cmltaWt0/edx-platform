@@ -46,6 +46,13 @@ class ArchiveRow(NamedTuple):
     built_on: datetime | None
     built_with_inherited_settings: str
 
+    @property
+    def bare(self) -> bool:
+        """
+        Whether the row is bare (:data:`_BARE`): unsupported, with no reason and no build.
+        """
+        return (self.status, self.detail, self.built_on) == (_BARE["status"], _BARE["detail"], _BARE["built_on"])
+
 
 def move_version(course_id: int) -> None:
     """
