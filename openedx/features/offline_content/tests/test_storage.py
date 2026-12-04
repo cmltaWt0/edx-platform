@@ -1,6 +1,8 @@
 """
 Tests of the archive storage configuration and the archive deletion.
 """
+from unittest import mock
+
 from django.conf import settings
 from django.core.files.base import ContentFile
 from django.core.files.storage import FileSystemStorage, InMemoryStorage
@@ -28,20 +30,24 @@ class ArchiveStorageTest(SimpleTestCase):
         assert storage.location == "/x"
 
 
+@override_settings(STORAGES={
+    **settings.STORAGES, "offline_content": {"BACKEND": "django.core.files.storage.InMemoryStorage"},
+})
 class DeleteArchiveTest(SimpleTestCase):
     """
     Deleting an archive removes its file from the archive storage; an empty path or a missing file is not an error.
     """
 
-    def test_delete_removes_the_file_and_tolerates_empty_and_missing_paths(self):
-        with override_settings(STORAGES={
-            **settings.STORAGES, "offline_content": {"BACKEND": "django.core.files.storage.InMemoryStorage"},
-        }):
-            storage = get_archive_storage()
-            path = storage.save("archive.zip", ContentFile(b"zip"))
+    def test_delete_removes_the_file_and_tolerates_a_missing_one(self):
+        storage = get_archive_storage()
+        path = storage.save("archive.zip", ContentFile(b"zip"))
 
+        delete_archive(path)
+        assert not storage.exists(path)
+        delete_archive(path)
+
+    def test_an_empty_path_deletes_nothing(self):
+        with mock.patch.object(get_archive_storage(), "delete") as delete:
             delete_archive("")
-            assert storage.exists(path)
-            delete_archive(path)
-            assert not storage.exists(path)
-            delete_archive(path)
+
+        delete.assert_not_called()

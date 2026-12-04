@@ -445,6 +445,23 @@ class GenerateCourseTest(OfflineContentTestCase):
         )
         assert not self.rows()
 
+    def test_a_course_not_found_and_then_published_again_loses_nothing(self):
+        api.generate_course(self.course_key)
+        path = self.give_archive(self.rows()[canonical(self.first)])
+        version = self.version()
+
+        # Read as not found, while the course index under the lock has a published version.
+        with mock.patch.object(api, "_published_course", return_value=None), self.assertLogs(api.log, "INFO") as logs:
+            result = self.commit(api.generate_course, self.course_key)
+
+        assert result == PassResult(self.course_key, Outcome.PUBLISHED_AGAIN)
+        assert logs.records[-1].getMessage() == (
+            f"Offline content for {self.course_key}: published again since this pass read it; left to the next pass."
+        )
+        assert len(self.rows()) == 3
+        assert get_archive_storage().exists(path)
+        assert self.version() == version
+
     def test_removing_a_generated_row_moves_the_version(self):
         api.generate_course(self.course_key)
         self.give_archive(self.rows()[canonical(self.second)])
