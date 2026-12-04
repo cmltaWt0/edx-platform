@@ -15,7 +15,7 @@ from xmodule.modulestore.tests.factories import BlockFactory, CourseFactory
 
 from .. import api
 from ..models import OfflineArchive
-from ..storage import archive_path, get_archive_storage
+from ..storage import get_archive_storage
 
 #: A leaf block type that has no ``content_view`` and never will: the applications download videos themselves
 #: (ADR-003, decision 3), so the fixtures do not depend on what the block packages implement.
@@ -86,8 +86,7 @@ class OfflineContentTestCase(ModuleStoreTestCase):
         """
         Store a file for ``row`` and mark it generated; return the storage name.
         """
-        path = archive_path(row.usage_key, "0" * 64)
-        get_archive_storage().save(path, ContentFile(b"zip"))
+        path = get_archive_storage().save("archive.zip", ContentFile(b"zip"))
         row.status = OfflineArchive.Status.GENERATED
         row.path = path
         row.save()

@@ -48,8 +48,7 @@ Archives are written and read through ``STORAGES["offline_content"]`` when it is
 default storage. The LMS and the CMS must resolve the same storage: the same ``STORAGES["offline_content"]`` in
 both, or a default storage they share (with the platform's defaults their media directories differ). The storage
 needs no public access; in the default storage, archives are as reachable as the platform's other media, so to
-keep them private a deployment defines ``STORAGES["offline_content"]`` with a private backend. Archive names are
-made of digests of the course key, the usage key and the content, never of author-controlled strings.
+keep them private a deployment defines ``STORAGES["offline_content"]`` with a private backend.
 
 Operating it
 ------------
