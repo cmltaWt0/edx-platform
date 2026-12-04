@@ -1,11 +1,10 @@
 """
 Helpers shared by the tests of the offline content application.
 """
-import shutil
-import tempfile
 from contextlib import contextmanager
 from unittest import mock
 
+from django.conf import settings
 from django.core.files.base import ContentFile
 from django.db import connection
 from django.test import override_settings
@@ -49,17 +48,9 @@ class OfflineContentTestCase(ModuleStoreTestCase):
 
     def setUp(self):
         super().setUp()
-        storage_dir = tempfile.mkdtemp()
-        self.addCleanup(shutil.rmtree, storage_dir, ignore_errors=True)
-        settings_override = override_settings(STORAGES={
-            "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
-            "staticfiles": {"BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage"},
-            "offline_content": {
-                "BACKEND": "django.core.files.storage.FileSystemStorage", "OPTIONS": {"location": storage_dir},
-            },
-        })
-        settings_override.enable()
-        self.addCleanup(settings_override.disable)
+        self.enterContext(override_settings(STORAGES={
+            **settings.STORAGES, "offline_content": {"BACKEND": "django.core.files.storage.InMemoryStorage"},
+        }))
 
         self.course = CourseFactory.create(mobile_available=True)
         self.course_key = self.course.id

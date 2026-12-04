@@ -1,8 +1,6 @@
 """
 Tests of the archive storage configuration and the archive deletion.
 """
-from tempfile import TemporaryDirectory
-
 from django.conf import settings
 from django.core.files.base import ContentFile
 from django.core.files.storage import FileSystemStorage, InMemoryStorage
@@ -20,8 +18,7 @@ class ArchiveStorageTest(SimpleTestCase):
         assert isinstance(get_archive_storage(), FileSystemStorage)
 
     @override_settings(STORAGES={
-        "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
-        "staticfiles": {"BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage"},
+        **settings.STORAGES,
         "offline_content": {"BACKEND": "django.core.files.storage.InMemoryStorage", "OPTIONS": {"location": "/x"}},
     })
     def test_configured_storage_with_its_options(self):
@@ -37,9 +34,8 @@ class DeleteArchiveTest(SimpleTestCase):
     """
 
     def test_delete_removes_the_file_and_tolerates_empty_and_missing_paths(self):
-        backend = "django.core.files.storage.FileSystemStorage"
-        with TemporaryDirectory() as location, override_settings(STORAGES={
-            **settings.STORAGES, "offline_content": {"BACKEND": backend, "OPTIONS": {"location": location}},
+        with override_settings(STORAGES={
+            **settings.STORAGES, "offline_content": {"BACKEND": "django.core.files.storage.InMemoryStorage"},
         }):
             storage = get_archive_storage()
             path = storage.save("archive.zip", ContentFile(b"zip"))
