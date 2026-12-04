@@ -357,6 +357,7 @@ class GenerateCourseTest(OfflineContentTestCase):
             side_effect=SplitModuleStoreRuntime.xblock_from_json,
         ) as load:
             api.generate_course(self.course_key)
+            api.prune_course(self.course_key)
 
         assert {call.args[3].type for call in load.call_args_list} <= {"course"}
 
@@ -690,7 +691,7 @@ class PruneCourseTest(OfflineContentTestCase):
             BlockFactory.create(parent=self.vertical, category=INCAPABLE_BLOCK_TYPE)
             api.generate_course(self.course_key)
 
-        with publish_after_the_first("_published_course", publish_and_generate), \
+        with publish_after_the_first("_published_keys", publish_and_generate), \
                 self.assertLogs(api.log, "INFO") as logs:
             result = api.prune_course(self.course_key)
 
