@@ -75,18 +75,23 @@ def generated_archives(usage_keys: Iterable[UsageKey]) -> list[GeneratedArchive]
     ]
 
 
-def lock_course(course_key: CourseKey, create: bool) -> int | None:
+def ensure_course(course_key: CourseKey) -> int:
+    """
+    Return the id of the row of ``course_key``, created with a new version when it has none.
+
+    Called before the pass's transaction, the row is committed in a transaction of its own: a pass that rolls back
+    keeps it, and no first pass waits on another's uncommitted insert of its unique key.
+    """
+    return OfflineCourse.objects.get_or_create(course_key=course_key, defaults={"version": uuid4().hex})[0].pk
+
+
+def lock_course(course_key: CourseKey) -> int | None:
     """
     Lock the row of ``course_key`` until the end of the transaction and return its id.
 
-    A course without a row gets one, with a new version, when ``create`` is true, and otherwise None: it has no
-    archive rows either. Two first passes are serialised on the row's unique key.
+    A course without a row (None) has no archive rows either.
     """
-    courses = OfflineCourse.objects.select_for_update()
-    if create:
-        return courses.get_or_create(course_key=course_key, defaults={"version": uuid4().hex})[0].pk
-
-    return courses.filter(course_key=course_key).values_list("pk", flat=True).first()
+    return OfflineCourse.objects.select_for_update().filter(course_key=course_key).values_list("pk", flat=True).first()
 
 
 def archive_rows(course_id: int | None) -> dict[UsageKey, ArchiveRow]:

@@ -27,7 +27,7 @@ class MoveVersionTest(TestCase):
         versions = []
 
         for _ in range(2):  # the second time, after the course's row was removed and created again
-            course_id = manifest.lock_course(self.course_key, create=True)
+            course_id = manifest.ensure_course(self.course_key)
             versions.append(OfflineCourse.objects.get(pk=course_id).version)
             manifest.move_version(course_id)
             versions.append(OfflineCourse.objects.get(pk=course_id).version)

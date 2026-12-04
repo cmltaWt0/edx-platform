@@ -80,11 +80,12 @@ def generate_course(course_key: CourseKey) -> GenerationResult:
     Bring the manifest of ``course_key`` in line with its published branch and return what the pass did.
 
     Nothing happens while offline content is disabled for the course or it is not available on mobile, and nothing
-    is written when it was published again since the pass read it; a course not found loses its rows. A leaf whose
-    type has ``content_view`` gets a ``pending`` row when it has none or a bare one (``unsupported``, no reason, no
-    build) and keeps any other; any other leaf gets a bare row. Rows of blocks no longer published go, their
-    archives after the outermost commit; the version moves once when a ``generated`` row goes or turns bare. Leaves
-    to render are counted, not changed: an out-of-date archive is served until rebuilt (ADR-003, decision 5).
+    but a first pass's course row is written when it was published again since the pass read it; a course not found
+    loses its rows. A leaf whose type has ``content_view`` gets a ``pending`` row when it has none or a bare one
+    (``unsupported``, no reason, no build) and keeps any other; any other leaf gets a bare row. Rows of blocks no
+    longer published go, their archives after the outermost commit; the version moves once when a ``generated`` row
+    goes or turns bare. Leaves to render are counted, not changed: an out-of-date archive is served until rebuilt
+    (ADR-003, decision 5).
     """
     course_key = _canonical(course_key)
 
@@ -99,11 +100,14 @@ def generate_course(course_key: CourseKey) -> GenerationResult:
 
         return GenerationResult(course_key, enabled=True, mobile_available=False)
 
+    if course is not None:  # the course's row, committed before the pass's transaction
+        _manifest.ensure_course(course_key)
+
     with transaction.atomic():
-        course_id = _manifest.lock_course(course_key, create=course is not None)
+        course_id = _manifest.lock_course(course_key)
 
         if _published_version(course_key) != (course.version if course else ""):  # read under the course's lock
-            transaction.set_rollback(True)  # writes nothing, not even the course row of a first pass
+            transaction.set_rollback(True)
             log.info(
                 "Offline content for %s: published again since this pass read it; left to the next pass.", course_key
             )
@@ -171,7 +175,7 @@ def prune_course(course_key: CourseKey) -> PruneResult:
         course, version = None, _published_version(course_key)
 
     with transaction.atomic():
-        course_id = _manifest.lock_course(course_key, create=False)
+        course_id = _manifest.lock_course(course_key)
 
         if _published_version(course_key) != version:  # read under the course's lock
             transaction.set_rollback(True)
