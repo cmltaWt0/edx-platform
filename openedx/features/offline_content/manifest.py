@@ -102,8 +102,8 @@ def archive_rows(course_id: int | None) -> dict[UsageKey, ArchiveRow]:
 
 
 def apply_changes(
-    course_id: int | None, new: Iterable[tuple[UsageKey, bool]], promote: Iterable[int],
-    demote: Collection[ArchiveRow], removals: Collection[ArchiveRow],
+    course_id: int | None, *, new: Iterable[tuple[UsageKey, bool]] = (), promote: Iterable[int] = (),
+    demote: Collection[ArchiveRow] = (), removals: Collection[ArchiveRow] = (),
 ) -> list[str]:
     """
     Apply a pass's changes to the archive rows of the course ``course_id`` and return the names of the archives no

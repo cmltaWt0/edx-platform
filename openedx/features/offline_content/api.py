@@ -92,7 +92,7 @@ def generate_course(course_key: CourseKey) -> GenerationResult:
     with transaction.atomic():
         course_id = _manifest.lock_course(course_key, create=course is not None)
 
-        if _published_again(course_key, course.version if course else ""):
+        if _published_version(course_key) != (course.version if course else ""):  # read under the course's lock
             transaction.set_rollback(True)  # writes nothing, not even the course row of a first pass
             log.info(
                 "Offline content for %s: published again since this pass read it; left to the next pass.", course_key
@@ -103,19 +103,19 @@ def generate_course(course_key: CourseKey) -> GenerationResult:
         rows = _manifest.archive_rows(course_id)
 
         if course is None:
-            removed = _apply_changes(course_key, course_id, rows.values())
+            removed = _apply_changes(course_key, course_id, removals=rows.values())
             log.info("Offline content for %s: course not found; %d row(s) removed.", course_key, removed)
 
             return GenerationResult(course_key, enabled=True, found=False, removed=removed)
 
-        new_rows, promote, demote, to_render = [], [], [], 0
+        new, promote, demote, to_render = [], [], [], 0
 
         for leaf in course.leaves:
             row = rows.pop(leaf.usage_key, None)
             to_render += leaf.supported and _needs_render(leaf, row)
 
             if row is None:
-                new_rows.append((leaf.usage_key, leaf.supported))
+                new.append((leaf.usage_key, leaf.supported))
                 continue
 
             # A bare row (unsupported, no reason, no build) is what a type without content_view gets.
@@ -126,7 +126,7 @@ def generate_course(course_key: CourseKey) -> GenerationResult:
             elif not leaf.supported and not bare:  # the type lost it
                 demote.append(row)
 
-        removed = _apply_changes(course_key, course_id, rows.values(), new_rows, promote, demote)
+        removed = _apply_changes(course_key, course_id, removals=rows.values(), new=new, promote=promote, demote=demote)
 
     supported = sum(leaf.supported for leaf in course.leaves)
     unsupported = len(course.leaves) - supported
@@ -163,7 +163,7 @@ def prune_course(course_key: CourseKey) -> PruneResult:
     with transaction.atomic():
         course_id = _manifest.lock_course(course_key, create=False)
 
-        if _published_again(course_key, version):
+        if _published_version(course_key) != version:  # read under the course's lock
             transaction.set_rollback(True)
             log.info(
                 "Offline content for %s: published again since this pass read it; nothing removed, run the prune "
@@ -178,7 +178,7 @@ def prune_course(course_key: CourseKey) -> PruneResult:
             live = set(course.leaves)
             rows = [row for row in rows if row.usage_key not in live]
 
-        removed = _apply_changes(course_key, course_id, rows)
+        removed = _apply_changes(course_key, course_id, removals=rows)
 
     if not enabled:
         return PruneResult(course_key, enabled=False, removed=removed)
@@ -324,17 +324,6 @@ def _needs_render(leaf: _Leaf, row: _manifest.ArchiveRow | None) -> bool:
     return row.built_on < leaf.published_on or row.built_with_inherited_settings != leaf.settings_hash
 
 
-def _published_again(course_key: CourseKey, version: str) -> bool:
-    """
-    Return whether the published branch of ``course_key`` moved since the pass read it at ``version`` (empty when
-    the course had no published branch).
-
-    Asked under the course's lock when the course has a row, so a publish that this check does not see is followed
-    by any pass it queues, which waits for this one.
-    """
-    return _published_version(course_key) != version
-
-
 def _published_version(course_key: CourseKey) -> str:
     """
     Return the published version of ``course_key`` from the split modulestore's course index, in one query on its
@@ -381,7 +370,7 @@ def _canonical(key: CourseKey | UsageKey) -> CourseKey | UsageKey:
 
 
 def _apply_changes(
-    course_key: CourseKey, course_id: int | None, removals: Collection[_manifest.ArchiveRow],
+    course_key: CourseKey, course_id: int | None, *, removals: Collection[_manifest.ArchiveRow],
     new: Iterable[tuple[UsageKey, bool]] = (), promote: Iterable[int] = (),
     demote: Collection[_manifest.ArchiveRow] = (),
 ) -> int:
@@ -389,7 +378,7 @@ def _apply_changes(
     Apply a pass's changes to the manifest (:func:`manifest.apply_changes`), have the archives that no row points at
     any more deleted after the outermost transaction commits, and return how many rows were removed.
     """
-    paths = _manifest.apply_changes(course_id, new, promote, demote, removals)
+    paths = _manifest.apply_changes(course_id, new=new, promote=promote, demote=demote, removals=removals)
 
     if paths:
         transaction.on_commit(lambda: _delete_archives(course_key, paths))
