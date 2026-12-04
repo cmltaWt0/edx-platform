@@ -46,11 +46,14 @@ class PublishReceiverTest(ModuleStoreTestCase):
             SignalHandler.course_published.send(sender=None, course_key=course_key)
 
     def test_publish_enqueues_one_task_after_the_commit(self):
-        with self.assertLogs(RECEIVER_LOG, "INFO"), self.captureOnCommitCallbacks(execute=True):
+        with self.assertLogs(RECEIVER_LOG, "INFO") as logs, self.captureOnCommitCallbacks(execute=True):
             SignalHandler.course_published.send(sender=None, course_key=self.course_key)
             self.delay.assert_not_called()
 
         self.delay.assert_called_once_with(str(self.course_key))
+        assert [record.getMessage() for record in logs.records] == [
+            f"Offline content for {self.course_key}: published; generation enqueued."
+        ]
 
     def test_a_rolled_back_publish_logs_and_enqueues_nothing(self):
         with self.assertNoLogs(RECEIVER_LOG, "INFO"), self.captureOnCommitCallbacks(execute=True), \
