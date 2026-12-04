@@ -176,9 +176,9 @@ class GenerateOfflineContentCommandTest(OfflineContentTestCase):
             self.run_command("--all")
 
     def test_rejects_an_invalid_course_key(self):
-        with pytest.raises(CommandError, match="Invalid course key"):
+        with pytest.raises(CommandError, match="Invalid key specified"):
             self.run_command("--course", "not-a-key")
-        with pytest.raises(CommandError, match="Invalid course key"):
+        with pytest.raises(CommandError, match="Invalid key specified"):
             self.run_command("--all", "--start-after", "not-a-key")
 
     def test_start_after_goes_with_all(self):
