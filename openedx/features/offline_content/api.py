@@ -391,12 +391,16 @@ def _apply_changes(
     demote: Collection[_manifest.ArchiveRow] = (),
 ) -> int:
     """
-    Apply a pass's changes to the manifest (:func:`manifest.apply_changes`), have the archives that no row points at
-    any more deleted after the outermost transaction commits, and return how many rows were removed.
+    Apply a pass's changes to the manifest (:func:`manifest.apply_changes`) and return how many rows were removed.
+
+    A ``generated`` row that goes or turns bare moves the course's version, once, and its archive, which no row
+    points at any more, is deleted after the outermost transaction commits (ADR-003, decision 5).
     """
-    paths = _manifest.apply_changes(course_id, new=new, promote=promote, demote=demote, removals=removals)
+    _manifest.apply_changes(course_id, new=new, promote=promote, demote=demote, removals=removals)
+    paths = [row.path for row in (*demote, *removals) if row.status == _OfflineArchive.Status.GENERATED]
 
     if paths:
+        _manifest.move_version(course_id)
         transaction.on_commit(lambda: _delete_archives(course_key, paths))
 
     return len(removals)

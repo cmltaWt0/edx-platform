@@ -116,15 +116,13 @@ def archive_rows(course_id: int | None) -> dict[UsageKey, ArchiveRow]:
 def apply_changes(
     course_id: int | None, *, new: Iterable[tuple[UsageKey, bool]] = (), promote: Iterable[int] = (),
     demote: Collection[ArchiveRow] = (), removals: Collection[ArchiveRow] = (),
-) -> list[str]:
+) -> None:
     """
-    Apply a pass's changes to the archive rows of the course ``course_id`` and return the names of the archives no
-    row points at any more, for the caller to delete once the transaction commits.
+    Apply a pass's changes to the archive rows of the course ``course_id``.
 
     It must run under the course's lock (:func:`lock_course`), with the rows read under it. Each
     ``(usage_key, supported)`` of ``new`` gets a row, ``pending`` or bare, and a key that already has one fails the
     pass; the bare rows of ``promote``'s ids become ``pending``, the rows of ``demote`` bare, and ``removals`` go.
-    The version moves once when a ``generated`` row goes.
     """
     OfflineArchive.objects.bulk_create(
         [
@@ -145,13 +143,6 @@ def apply_changes(
 
     for rows in batched(removals, BATCH_SIZE):
         OfflineArchive.objects.filter(pk__in=[row.pk for row in rows]).delete()
-
-    paths = [row.path for row in (*demote, *removals) if row.status == OfflineArchive.Status.GENERATED]
-
-    if paths:
-        move_version(course_id)
-
-    return paths
 
 
 def course_keys_after(after: CourseKey | None) -> list[CourseKey]:
