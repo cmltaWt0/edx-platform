@@ -47,6 +47,21 @@ def publish_after_the_first(read_name, publish):
     return mock.patch.object(api, read_name, reads)
 
 
+def locks_and_version_reads(function, course_key):
+    """
+    Call ``function`` with ``course_key`` and return, in order, its locks of the course row (``"lock"``) and its
+    reads of the published version (``"version"``).
+    """
+    calls, read_version = mock.Mock(), api._published_version  # pylint: disable=protected-access
+    with mock.patch.object(manifest, "lock_course", wraps=manifest.lock_course) as lock, \
+            mock.patch.object(api, "_published_version", wraps=read_version) as version:
+        calls.attach_mock(lock, "lock")
+        calls.attach_mock(version, "version")
+        function(course_key)
+
+    return [name for name, _, _ in calls.mock_calls]
+
+
 class OfflineCapableBlock(XBlock):
     """
     A block type that implements ``content_view``; it stands in for the blocks that opt in.
@@ -190,6 +205,9 @@ class GenerateCourseTest(OfflineContentTestCase):
         assert [call.kwargs.get("depth", 0) for call in get_course.call_args_list] == [None]
         version.assert_called_once_with(self.course_key)
         assert not result.published_again  # the version read with the course is the course index's
+
+    def test_the_published_version_is_read_under_the_course_lock(self):
+        assert locks_and_version_reads(api.generate_course, self.course_key) == ["lock", "version"]
 
     def test_a_first_pass_over_a_course_published_again_since_it_was_read_writes_nothing(self):
         publish = partial(BlockFactory.create, parent=self.vertical, category=INCAPABLE_BLOCK_TYPE)
@@ -671,6 +689,11 @@ class PruneCourseTest(OfflineContentTestCase):
         assert result == PruneResult(self.course_key, enabled=True, published_again=True)
         assert logs.records[-1].getMessage().endswith("since this pass read it; nothing removed, run the prune again.")
         assert len(self.rows()) == 4
+
+    def test_the_published_version_is_read_under_the_course_lock(self):
+        for enabled in (True, False):  # with the flag off, the version the prune compares is read before the lock
+            with self.subTest(enabled=enabled), override_waffle_flag(ENABLE_OFFLINE_CONTENT, enabled):
+                assert locks_and_version_reads(api.prune_course, self.course_key)[-2:] == ["lock", "version"]
 
     def test_a_disabled_course_published_since_this_prune_read_its_version_loses_nothing(self):
         publish = partial(BlockFactory.create, parent=self.vertical, category=INCAPABLE_BLOCK_TYPE)
