@@ -109,14 +109,15 @@ def generate_course(course_key: CourseKey) -> PassResult:
 
             return PassResult(course_key, Outcome.PUBLISHED_AGAIN)
 
-        rows = _manifest.archive_rows(course_id)
-
-        if course is None:
-            removed = _apply_changes(course_key, course_id, removals=rows.values())
+        if course is None:  # its rows go; without a row (None) it has none
+            removed = 0 if course_id is None else _apply_changes(
+                course_key, course_id, removals=_manifest.archive_rows(course_id).values()
+            )
             log.info("Offline content for %s: course not found; %d row(s) removed.", course_key, removed)
 
             return PassResult(course_key, Outcome.NOT_FOUND, removed=removed)
 
+        rows = _manifest.archive_rows(course_id)
         new, promote, demote, to_render = [], [], [], 0
 
         for leaf in course.leaves:
@@ -177,6 +178,9 @@ def prune_course(course_key: CourseKey) -> PassResult:
             )
 
             return PassResult(course_key, Outcome.PUBLISHED_AGAIN)
+
+        if course_id is None:  # no row, so no archive rows to remove
+            return PassResult(course_key, outcome)
 
         rows = _manifest.archive_rows(course_id).values()
 
@@ -380,7 +384,7 @@ def _canonical(key: CourseKey | UsageKey) -> CourseKey | UsageKey:
 
 
 def _apply_changes(
-    course_key: CourseKey, course_id: int | None, *, removals: Collection[_manifest.ArchiveRow],
+    course_key: CourseKey, course_id: int, *, removals: Collection[_manifest.ArchiveRow],
     new: Iterable[tuple[UsageKey, bool]] = (), promote: Iterable[int] = (),
     demote: Collection[_manifest.ArchiveRow] = (),
 ) -> int:
