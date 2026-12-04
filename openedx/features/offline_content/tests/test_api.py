@@ -1,6 +1,7 @@
 """
 Tests of the offline content API, the read functions on their own and the passes against a fixture course.
 """
+from contextlib import ExitStack
 from datetime import timedelta
 from functools import partial
 from unittest import mock
@@ -15,6 +16,7 @@ from opaque_keys.edx.keys import CourseKey
 from web_fragments.fragment import Fragment
 from xblock.core import XBlock
 
+from xmodule.course_block import CourseBlock
 from xmodule.modulestore import ModuleStoreEnum
 from xmodule.modulestore.split_mongo.runtime import SplitModuleStoreRuntime
 from xmodule.modulestore.tests.django_utils import ModuleStoreTestCase
@@ -640,17 +642,23 @@ class PruneCourseTest(OfflineContentTestCase):
 
     @override_waffle_flag(ENABLE_OFFLINE_CONTENT, True)
     @XBlock.register_temp_plugin(OfflineCapableBlock, "offline_capable")
-    def test_a_prune_reads_no_publish_time_and_computes_no_settings_hash(self):
+    def test_a_prune_reads_only_the_keys_of_the_leaves(self):
         BlockFactory.create(parent=self.vertical, category="offline_capable")
         published_on = SplitModuleStoreRuntime.get_published_on
+        spies = [
+            mock.patch.object(api, "_supports_offline_content"),
+            mock.patch.object(api, "_settings_hash"),
+            mock.patch.object(SplitModuleStoreRuntime, "get_published_on", autospec=True, side_effect=published_on),
+            *(mock.patch.object(CourseBlock, name, new_callable=mock.PropertyMock)
+              for name in ("language", "course_wide_css", "course_wide_js")),
+        ]
 
-        with mock.patch.object(api, "_settings_hash") as hashed, mock.patch.object(
-            SplitModuleStoreRuntime, "get_published_on", autospec=True, side_effect=published_on
-        ) as read_published_on:
-            api.prune_course(self.course_key)
+        with ExitStack() as stack:
+            reads = [stack.enter_context(spy) for spy in spies]
+            result = api.prune_course(self.course_key)
 
-        hashed.assert_not_called()
-        read_published_on.assert_not_called()
+        assert [read.call_count for read in reads] == [0] * len(spies)
+        assert result == PruneResult(self.course_key, enabled=True, mobile_available=True)
 
     @override_waffle_flag(ENABLE_OFFLINE_CONTENT, True)
     def test_course_that_is_not_found_loses_everything(self):

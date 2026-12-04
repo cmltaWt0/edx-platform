@@ -40,11 +40,11 @@ class _Leaf(NamedTuple):
 
 class _Course(NamedTuple):
     """
-    What a pass needs to know about the published course: whether it is available on mobile, its leaves, and the
-    version of its published branch that was read.
+    What a pass needs to know about the published course: whether it is available on mobile, its leaves (for a
+    prune, only their usage keys), and the version of its published branch that was read.
     """
     mobile_available: bool
-    leaves: list[_Leaf]
+    leaves: list[_Leaf] | list[UsageKey]
     version: str
 
 
@@ -175,7 +175,7 @@ def prune_course(course_key: CourseKey) -> PruneResult:
         rows = _manifest.archive_rows(course_id).values()
 
         if course is not None and course.mobile_available:
-            live = {leaf.usage_key for leaf in course.leaves}
+            live = set(course.leaves)
             rows = [row for row in rows if row.usage_key not in live]
 
         removed = _apply_changes(course_key, course_id, rows)
@@ -245,7 +245,8 @@ def _published_course(course_key: CourseKey, keys_only: bool = False) -> _Course
     Return the published course ``course_key`` with its leaf blocks in course order, or None when the course
     has no published branch. A course that is not available on mobile comes without its leaves: no block below
     the course is loaded. A leaf whose type has no ``content_view`` is never rendered, so it comes without its
-    publish time and settings hash; with ``keys_only``, for a prune, every leaf does.
+    publish time and settings hash. With ``keys_only``, for a prune, the leaves are their usage keys alone: no leaf's
+    type is checked and no course setting is read.
 
     The whole read runs in one bulk operation, each leaf's settings hash (:func:`_settings_hash`) included:
     ``published_on`` is computed per block from the published structure, which outside a bulk operation is one
@@ -263,6 +264,11 @@ def _published_course(course_key: CourseKey, keys_only: bool = False) -> _Course
         if not course.mobile_available:
             return _Course(False, [], str(course.course_version))
 
+        if keys_only:
+            keys = [_canonical(block.usage_key) for block, _ in _iter_leaf_blocks(course)]
+
+            return _Course(True, keys, str(course.course_version))
+
         course_wide = {
             "course_language": course.language,
             "course_wide_css": course.course_wide_css, "course_wide_js": course.course_wide_js,
@@ -272,13 +278,12 @@ def _published_course(course_key: CourseKey, keys_only: bool = False) -> _Course
 
         for block, subsection in _iter_leaf_blocks(course):
             supported = _supports_offline_content(block)
-            rendered = supported and not keys_only
 
             leaves.append(_Leaf(
                 _canonical(block.usage_key),
                 supported,
-                block.published_on if rendered else None,
-                _settings_hash(block, course_wide, subsection) if rendered else "",
+                block.published_on if supported else None,
+                _settings_hash(block, course_wide, subsection) if supported else "",
             ))
 
         return _Course(True, leaves, str(course.course_version))
