@@ -21,7 +21,7 @@ from xmodule.modulestore.django import modulestore
 from xmodule.modulestore.inheritance import InheritanceMixin
 
 from . import manifest as _manifest
-from .data import GeneratedArchive, GenerationResult, PruneResult
+from .data import GeneratedArchive, Outcome, PassResult
 from .models import OfflineArchive as _OfflineArchive
 from .storage import delete_archive as _delete_archive
 from .toggles import is_offline_content_enabled as _is_offline_content_enabled
@@ -75,7 +75,7 @@ def get_generated_archives(usage_keys: Iterable[UsageKey]) -> dict[UsageKey, Gen
     return {archive.usage_key: archive for archive in _manifest.generated_archives(usage_keys)}
 
 
-def generate_course(course_key: CourseKey) -> GenerationResult:
+def generate_course(course_key: CourseKey) -> PassResult:
     """
     Bring the manifest of ``course_key`` in line with its published branch and return what the pass did.
 
@@ -91,14 +91,14 @@ def generate_course(course_key: CourseKey) -> GenerationResult:
 
     if not _is_offline_content_enabled(course_key):
         log.info("Offline content for %s: disabled; nothing generated.", course_key)
-        return GenerationResult(course_key, enabled=False)
+        return PassResult(course_key, Outcome.DISABLED)
 
     course = _published_course(course_key)
 
     if course is not None and not course.mobile_available:
         log.info("Offline content for %s: not available on mobile; nothing generated.", course_key)
 
-        return GenerationResult(course_key, enabled=True, mobile_available=False)
+        return PassResult(course_key, Outcome.NOT_AVAILABLE_ON_MOBILE)
 
     if course is not None:  # the course's row, committed before the pass's transaction
         _manifest.ensure_course(course_key)
@@ -112,7 +112,7 @@ def generate_course(course_key: CourseKey) -> GenerationResult:
                 "Offline content for %s: published again since this pass read it; left to the next pass.", course_key
             )
 
-            return GenerationResult(course_key, enabled=True, published_again=True)
+            return PassResult(course_key, Outcome.PUBLISHED_AGAIN)
 
         rows = _manifest.archive_rows(course_id)
 
@@ -120,7 +120,7 @@ def generate_course(course_key: CourseKey) -> GenerationResult:
             removed = _apply_changes(course_key, course_id, removals=rows.values())
             log.info("Offline content for %s: course not found; %d row(s) removed.", course_key, removed)
 
-            return GenerationResult(course_key, enabled=True, found=False, removed=removed)
+            return PassResult(course_key, Outcome.NOT_FOUND, removed=removed)
 
         new, promote, demote, to_render = [], [], [], 0
 
@@ -150,13 +150,12 @@ def generate_course(course_key: CourseKey) -> GenerationResult:
         course_key, supported, unsupported, removed, to_render,
     )
 
-    return GenerationResult(
-        course_key, enabled=True, mobile_available=True, supported=supported, unsupported=unsupported, removed=removed,
-        to_render=to_render,
+    return PassResult(
+        course_key, Outcome.DONE, supported=supported, unsupported=unsupported, removed=removed, to_render=to_render
     )
 
 
-def prune_course(course_key: CourseKey) -> PruneResult:
+def prune_course(course_key: CourseKey) -> PassResult:
     """
     Remove what must no longer exist for ``course_key`` and return what the prune did.
 
@@ -166,13 +165,14 @@ def prune_course(course_key: CourseKey) -> PruneResult:
     pass is sure to follow that publish (ADR-003, decisions 2 and 9).
     """
     course_key = _canonical(course_key)
-    enabled = _is_offline_content_enabled(course_key)
 
-    if enabled:
-        course = _published_keys(course_key)
-        version = course.version if course else ""
-    else:  # no course is read, only its published version
-        course, version = None, _published_version(course_key)
+    if not _is_offline_content_enabled(course_key):  # no course is read, only its published version
+        course, version, outcome = None, _published_version(course_key), Outcome.DISABLED
+    elif (course := _published_keys(course_key)) is None:
+        version, outcome = "", Outcome.NOT_FOUND
+    else:
+        version = course.version
+        outcome = Outcome.DONE if course.mobile_available else Outcome.NOT_AVAILABLE_ON_MOBILE
 
     with transaction.atomic():
         course_id = _manifest.lock_course(course_key)
@@ -184,22 +184,16 @@ def prune_course(course_key: CourseKey) -> PruneResult:
                 "again.", course_key,
             )
 
-            return PruneResult(course_key, enabled=enabled, published_again=True)
+            return PassResult(course_key, Outcome.PUBLISHED_AGAIN)
 
         rows = _manifest.archive_rows(course_id).values()
 
-        if course is not None and course.mobile_available:
+        if outcome == Outcome.DONE:
             rows = [row for row in rows if row.usage_key not in course.keys]
 
         removed = _apply_changes(course_key, course_id, removals=rows)
 
-    if not enabled:
-        return PruneResult(course_key, enabled=False, removed=removed)
-
-    return PruneResult(
-        course_key, enabled=True, found=course is not None, mobile_available=course and course.mobile_available,
-        removed=removed,
-    )
+    return PassResult(course_key, outcome, removed=removed)
 
 
 def iter_course_keys(start_after: CourseKey | None = None) -> Iterator[CourseKey]:
